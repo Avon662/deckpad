@@ -1,6 +1,6 @@
 [package]
 name = "deckpad"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Use a Steam Deck as a wired DualSense Edge controller for your PC, over USB"
