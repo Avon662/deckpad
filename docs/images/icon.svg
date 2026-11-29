@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2d34"/><stop offset="1" stop-color="#0d0e11"/></linearGradient></defs>
+  <rect x="0" y="0" width="512" height="512" rx="112.00" fill="url(#tile)"/>
+  <g transform="rotate(-45 256.00 256.00)">
+    <path d="M17.42,188.40 C17.42,174.26 28.88,162.80 43.02,162.80 L468.98,162.80 C483.12,162.80 494.58,174.26 494.58,188.40 L494.58,301.20 C494.58,327.71 473.09,349.20 446.59,349.20 L65.41,349.20 C38.91,349.20 17.42,327.71 17.42,301.20 Z" fill="none" stroke="#1a9fff" stroke-width="12.00" stroke-linejoin="round"/>
+    <rect x="134.65" y="178.05" width="242.69" height="152.30" rx="6.40" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <circle cx="91.49" cy="201.77" r="20.00" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <rect x="60.29" y="228.35" width="52.95" height="52.95" rx="8.00" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <circle cx="420.51" cy="201.77" r="20.00" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <rect x="398.75" y="228.35" width="52.95" height="52.95" rx="8.00" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <path d="M39.05,177.95 C39.05,176.89 39.91,176.03 40.97,176.03 L49.61,176.03 C50.67,176.03 51.53,176.89 51.53,177.95 L51.53,187.39 L60.97,187.39 C62.03,187.39 62.89,188.25 62.89,189.31 L62.89,197.95 C62.89,199.01 62.03,199.87 60.97,199.87 L51.53,199.87 L51.53,209.31 C51.53,210.37 50.67,211.23 49.61,211.23 L40.97,211.23 C39.91,211.23 39.05,210.37 39.05,209.31 L39.05,199.87 L29.61,199.87 C28.55,199.87 27.69,199.01 27.69,197.95 L27.69,189.31 C27.69,188.25 28.55,187.39 29.61,187.39 L39.05,187.39 Z" fill="none" stroke="#1a9fff" stroke-width="8.00" stroke-linejoin="round"/>
+    <circle cx="466.71" cy="179.65" r="6.80" fill="none" stroke="#1a9fff" stroke-width="6.40" stroke-linejoin="round"/>
+    <circle cx="466.71" cy="207.63" r="6.80" fill="none" stroke="#1a9fff" stroke-width="6.40" stroke-linejoin="round"/>
+    <circle cx="452.70" cy="193.63" r="6.80" fill="none" stroke="#1a9fff" stroke-width="6.40" stroke-linejoin="round"/>
+    <circle cx="480.68" cy="193.63" r="6.80" fill="none" stroke="#1a9fff" stroke-width="6.40" stroke-linejoin="round"/>
+  </g>
+</svg>

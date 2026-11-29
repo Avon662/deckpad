@@ -1,0 +1,8 @@
+target/
+reference/
+__pycache__/
+
+# Built binaries ship as GitHub release assets, not in git.
+/dist/deckpad
+/deckpad-steamdeck.tar.gz
+/renders/
