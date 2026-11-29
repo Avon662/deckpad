@@ -15,17 +15,22 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use deckpad::status::{Message, Status};
+use deckpad::{
+    lock,
+    status::{Message, Status},
+};
 
 /// The root-owned copy install.sh puts in place. It must not be writable by
 /// the `deck` user, or the sudo rule would be a free root shell.
 pub const INSTALLED: &str = "/home/.deckpad/deckpad";
 
-/// How long a stopping controller gets to give the USB port back on quit.
-const QUIT_WAIT: Duration = Duration::from_secs(5);
+/// How long quitting waits for a stopping controller to give the USB port
+/// back. Past this the window goes anyway; the controller still finishes on
+/// its own, since its stdin is closed.
+pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
@@ -75,7 +80,7 @@ impl Helper {
             let heard = heard.clone();
             thread::spawn(move || {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    let mut h = heard.lock().unwrap();
+                    let mut h = lock(&heard);
                     match Message::parse(&line) {
                         Some(Message::Hello(v)) => h.hello = Some(v),
                         Some(Message::Status(s)) => h.status = Some(s),
@@ -90,7 +95,7 @@ impl Helper {
             thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
                     eprintln!("deckpad serve: {line}");
-                    let mut h = heard.lock().unwrap();
+                    let mut h = lock(&heard);
                     h.log.push_back(line);
                     if h.log.len() > 8 {
                         h.log.pop_front();
@@ -111,7 +116,7 @@ impl Helper {
 
     /// Why it exited: what it said, else its last log line, else the code.
     fn exit_reason(&self, code: Option<i32>) -> String {
-        let h = self.heard.lock().unwrap();
+        let h = lock(&self.heard);
         if let Some(e) = &h.error {
             return e.clone();
         }
@@ -211,16 +216,11 @@ impl Service {
         }
     }
 
-    /// Stops the controller and waits for it to give the port back, for
-    /// quitting. (Exiting would stop it anyway; this waits so the port is
-    /// back before the window goes.)
-    pub fn stop_now(&mut self) {
-        self.stop();
-        let deadline = Instant::now() + QUIT_WAIT;
-        while !self.leaving.is_empty() && Instant::now() < deadline {
-            self.leaving.retain_mut(|h| !matches!(h.child.try_wait(), Ok(Some(_)) | Err(_)));
-            thread::sleep(Duration::from_millis(20));
-        }
+    /// True once nothing is running or still giving the port back: safe to
+    /// exit without leaving the port behind.
+    pub fn idle(&mut self) -> bool {
+        self.update();
+        self.current.is_none() && self.leaving.is_empty()
     }
 
     pub fn update(&mut self) {
@@ -288,7 +288,7 @@ impl Service {
         let Some(h) = &self.current else {
             return Link::Stopped;
         };
-        match h.heard.lock().unwrap().status {
+        match lock(&h.heard).status {
             Some(s) if s.connected() => Link::Connected { poll_hz: s.poll_hz },
             Some(_) => Link::Waiting,
             None => Link::Starting,

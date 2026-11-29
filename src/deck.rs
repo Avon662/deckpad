@@ -274,6 +274,25 @@ impl Haptics {
     }
 }
 
+/// Stops the motors without a `Haptics`, for when the one in use can't be
+/// reached (its owner is stuck).
+pub fn stop_motors() -> Result<()> {
+    let path = find_hidraw()?;
+    let file = OpenOptions::new().write(true).open(&path)?;
+    send_feature(&file, &[0x00, 0xEB, 0x07, 0x00, 0, 0, 0, 0, 0, 0, 2, 0])?;
+    Ok(())
+}
+
+/// The motors run until told to stop, so stop them whenever this goes away,
+/// a panic included.
+impl Drop for Haptics {
+    fn drop(&mut self) {
+        if self.running() {
+            let _ = self.rumble(0, 0);
+        }
+    }
+}
+
 fn probe(dev: &PathBuf) -> bool {
     // Deck-state reports arrive every few ms, so a handful of reads is plenty.
     let Ok(mut f) = File::open(dev) else { return false };

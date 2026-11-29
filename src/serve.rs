@@ -8,11 +8,19 @@
 //!             motors (LEDs and adaptive triggers have nothing to drive)
 //!   control - answers USB control requests (descriptors, feature reports)
 //!   status  - reports connection state and poll rate to the caller
+//!
+//! However it ends (stop, error or panic), the motors stop, the gadget is
+//! removed and the port goes back to host mode: those live in values whose
+//! `Drop` does it, so a panic unwinding through `run` cleans up too. A
+//! thread that ends for any reason sets `stop`, so the rest follow it out.
+//! And if stopping ever stalls (a thread stuck in the kernel), a watchdog
+//! does the cleanup itself after `STOP_GRACE` and exits: `serve` runs as
+//! root, so nothing else could stop it or give the port back.
 
 use crate::deck::{self, DeckState};
 use crate::dualsense as ds;
 use crate::status::{self, Status};
-use crate::usb;
+use crate::{lock, usb};
 use anyhow::{Context, Result};
 use bytes::{Bytes, BytesMut};
 use log::{debug, info, warn};
@@ -45,7 +53,133 @@ fn machine_id() -> [u8; 16] {
     out
 }
 
-fn reader_loop(state: Arc<Mutex<DeckState>>) {
+/// How long a blocked wait (a USB event, a host poll) lasts before checking
+/// `stop` again; it bounds how long stopping takes.
+const TICK: Duration = Duration::from_millis(50);
+
+/// How long stopping may take before the watchdog takes over. Well inside
+/// the window's own wait on quit.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Sets its flag when dropped: at the end of a thread, or while a panic
+/// unwinds it.
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A worker thread's end: sets `stop` so the others follow, and notes which
+/// ones are done, so a stalled stop can say which one it's waiting for.
+struct ThreadEnd<'a> {
+    name: &'static str,
+    stop: &'a AtomicBool,
+    running: &'a Mutex<Vec<&'static str>>,
+}
+
+impl<'a> ThreadEnd<'a> {
+    fn new(name: &'static str, stop: &'a AtomicBool, running: &'a Mutex<Vec<&'static str>>) -> Self {
+        lock(running).push(name);
+        ThreadEnd { name, stop, running }
+    }
+}
+
+impl Drop for ThreadEnd<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        lock(self.running).retain(|n| *n != self.name);
+        if thread::panicking() {
+            warn!("{} thread panicked", self.name);
+        }
+    }
+}
+
+/// Where stopping is, for the watchdog's report.
+const PHASES: [&str; 4] = ["serving", "waiting for threads", "removing the gadget", "restoring host mode"];
+
+/// Waits for `stop`, then gives the rest of `run` `STOP_GRACE` to finish. If
+/// it doesn't, cleans up directly and exits the process.
+fn watchdog(
+    stop: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    phase: Arc<std::sync::atomic::AtomicUsize>,
+    running: Arc<Mutex<Vec<&'static str>>>,
+    switched: bool,
+) {
+    while !stop.load(Ordering::Relaxed) && !done.load(Ordering::Relaxed) {
+        thread::sleep(TICK);
+    }
+    let deadline = Instant::now() + STOP_GRACE;
+    while Instant::now() < deadline {
+        if done.load(Ordering::Relaxed) {
+            return;
+        }
+        thread::sleep(TICK);
+    }
+    let phase = PHASES.get(phase.load(Ordering::Relaxed)).copied().unwrap_or("?");
+    // try_lock: whatever is stuck might hold it.
+    let waiting = running.try_lock().map(|r| r.join(", ")).unwrap_or_else(|_| "?".into());
+    warn!(
+        "stopping stalled for {} s while {phase} (threads still running: {waiting}); cleaning up directly",
+        STOP_GRACE.as_secs()
+    );
+    if let Err(e) = deck::stop_motors() {
+        debug!("stopping motors: {e:#}");
+    }
+    if let Err(e) = usb_gadget::remove_all() {
+        warn!("removing gadgets: {e}");
+    }
+    if switched {
+        usb::restore_host_mode();
+    }
+    warn!("cleaned up; exiting");
+    std::process::exit(1);
+}
+
+/// Ends any other `deckpad serve` still running: there should only ever be
+/// one, and one left over (stuck, from an older version) would hold the USB
+/// port. Asks politely first, then insists.
+fn stop_other_instances() {
+    let me = std::process::id();
+    let others = || -> Vec<i32> {
+        let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+        dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|&pid| pid != me)
+            .filter(|pid| {
+                let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+                let mut args = cmd.split(|b| *b == 0);
+                let exe = args.next().unwrap_or_default();
+                exe.ends_with(b"/deckpad") && args.next() == Some(b"serve")
+            })
+            .map(|pid| pid as i32)
+            .collect()
+    };
+    let found = others();
+    if found.is_empty() {
+        return;
+    }
+    warn!("stopping {} leftover deckpad serve process(es): {found:?}", found.len());
+    for &pid in &found {
+        // SAFETY: plain kill(2) on a pid we just found.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline && !others().is_empty() {
+        thread::sleep(TICK);
+    }
+    for pid in others() {
+        warn!("killing stuck deckpad serve {pid}");
+        // SAFETY: as above.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+/// Reads the controller for as long as the process lives (a read blocks, so
+/// it isn't joined). `dead` is set if it ever ends: a panic.
+fn reader_loop(state: Arc<Mutex<DeckState>>, dead: Arc<AtomicBool>) {
+    let _dead = SetOnDrop(&dead);
     loop {
         let mut c = match deck::Controller::open() {
             Ok(c) => c,
@@ -58,7 +192,7 @@ fn reader_loop(state: Arc<Mutex<DeckState>>) {
         info!("reading Deck controller from {}", c.path.display());
         while let Ok(read) = c.read() {
             if let Some(s) = read {
-                *state.lock().unwrap() = s;
+                *lock(&state) = s;
             }
         }
         warn!("lost the Deck controller, reconnecting");
@@ -78,14 +212,14 @@ impl Motors {
     }
 
     fn set(&self, strong: u8, weak: u8) {
-        if let Some(h) = self.0.lock().unwrap().as_mut()
+        if let Some(h) = lock(&self.0).as_mut()
             && let Err(e) = h.rumble(strong, weak) {
                 debug!("rumble: {e}");
             }
     }
 
     fn running(&self) -> bool {
-        self.0.lock().unwrap().as_ref().is_some_and(deck::Haptics::running)
+        lock(&self.0).as_ref().is_some_and(deck::Haptics::running)
     }
 
     fn stop(&self) {
@@ -120,12 +254,19 @@ fn sender_loop(
             }
             battery_checked = Instant::now();
         }
-        let snapshot = *state.lock().unwrap();
+        let snapshot = *lock(&state);
         let report = t.report(&snapshot);
-        *latest.lock().unwrap() = report;
+        *lock(&latest) = report;
+        // Until the PC enables us, the kernel holds a send in io_submit
+        // itself, past any timeout and deaf to `stop`. So only send while
+        // enabled (the control thread tracks it).
+        if !stats.enabled.load(Ordering::Relaxed) {
+            thread::sleep(TICK);
+            continue;
+        }
         // Queue length is 1, so this blocks until the host polls: we always
         // send the freshest state and never drop or pile up reports.
-        match ep.send_timeout(Bytes::copy_from_slice(&report), Duration::from_millis(200)) {
+        match ep.send_timeout(Bytes::copy_from_slice(&report), TICK) {
             Ok(()) => {
                 stats.sent.fetch_add(1, Ordering::Relaxed);
             }
@@ -141,7 +282,13 @@ fn sender_loop(
 fn output_loop(mut ep: EndpointReceiver, stats: &Stats, stop: &AtomicBool) {
     let mut logged = false;
     while !stop.load(Ordering::Relaxed) {
-        match ep.recv_timeout(BytesMut::with_capacity(64), Duration::from_millis(500)) {
+        // As in sender_loop: a receive queued before the PC enables us
+        // blocks in the kernel.
+        if !stats.enabled.load(Ordering::Relaxed) {
+            thread::sleep(TICK);
+            continue;
+        }
+        match ep.recv_timeout(BytesMut::with_capacity(64), TICK) {
             Ok(Some(data)) => {
                 stats.output_reports.fetch_add(1, Ordering::Relaxed);
                 if !logged {
@@ -168,12 +315,12 @@ fn control_loop(
     stop: &AtomicBool,
 ) -> Result<()> {
     while !stop.load(Ordering::Relaxed) {
-        let Some(event) = custom.event_timeout(Duration::from_millis(500))? else { continue };
+        let Some(event) = custom.event_timeout(TICK)? else { continue };
         match event {
             Event::SetupDeviceToHost(req) => {
                 let c = req.ctrl_req();
                 let (rtype, request, value, length) = (c.request_type, c.request, c.value, c.length);
-                let input = *latest.lock().unwrap();
+                let input = *lock(latest);
                 match ds::control_in(rtype, request, value, length, &input, mac) {
                     Some(data) => {
                         debug!("ctrl in {rtype:02x}/{request:02x} value={value:04x} -> {} bytes", data.len());
@@ -213,9 +360,18 @@ fn control_loop(
 
 /// Reports the status every `status::INTERVAL` until `stop`. The poll rate
 /// is measured over the last second.
-fn status_loop(stats: &Stats, edge: bool, stop: &AtomicBool, report: &(dyn Fn(Status) + Sync)) {
+fn status_loop(
+    stats: &Stats,
+    edge: bool,
+    reader_dead: &AtomicBool,
+    stop: &AtomicBool,
+    report: &(dyn Fn(Status) + Sync),
+) {
     let mut window = std::collections::VecDeque::new();
     while !stop.load(Ordering::Relaxed) {
+        if reader_dead.load(Ordering::Relaxed) {
+            return;
+        }
         let now = Instant::now();
         window.push_back((now, stats.sent.load(Ordering::Relaxed)));
         while window.len() > 1 && now - window[0].0 > Duration::from_secs(1) {
@@ -238,7 +394,27 @@ fn status_loop(stats: &Stats, edge: bool, stop: &AtomicBool, report: &(dyn Fn(St
             poll_hz,
             output_reports: stats.output_reports.load(Ordering::Relaxed),
         });
-        thread::sleep(status::INTERVAL);
+        let next = Instant::now() + status::INTERVAL;
+        while Instant::now() < next && !stop.load(Ordering::Relaxed) {
+            thread::sleep(TICK);
+        }
+    }
+}
+
+/// Puts the port back in host mode when dropped, if it was ours to switch.
+/// Declared before the gadget in `run`, so it drops after the gadget is
+/// removed.
+struct Port {
+    switched: bool,
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        if self.switched {
+            let t = Instant::now();
+            usb::restore_host_mode();
+            info!("port back in host mode ({} ms)", t.elapsed().as_millis());
+        }
     }
 }
 
@@ -297,13 +473,25 @@ fn hid_function() -> (CustomBuilder, EndpointSender, EndpointReceiver) {
 /// mode, registers the gadget and serves reports, calling `report` with the
 /// status a few times a second. Puts the port back on the way out. Needs
 /// root.
-pub fn run(edge: bool, stop: &AtomicBool, report: &(dyn Fn(Status) + Sync)) -> Result<()> {
+pub fn run(edge: bool, stop: &Arc<AtomicBool>, report: &(dyn Fn(Status) + Sync)) -> Result<()> {
     // Fail early with a clear message if we're not on a Deck.
     let hidraw = deck::find_hidraw()?;
     info!("found Deck controller at {}", hidraw.display());
 
+    stop_other_instances();
+    // Set last of all (it's dropped last): tells the watchdog we finished.
+    let done = Arc::new(AtomicBool::new(false));
+    let _done = SetOnDrop(&done);
     let switched = usb::enable_device_mode()?;
+    let _port = Port { switched };
     let _ = usb_gadget::remove_all(); // clear leftover USB gadgets
+
+    let phase = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let running = Arc::new(Mutex::new(Vec::new()));
+    {
+        let (stop, done, phase, running) = (stop.clone(), done.clone(), phase.clone(), running.clone());
+        thread::spawn(move || watchdog(stop, done, phase, running, switched));
+    }
 
     let id = machine_id();
     let mut mac = [id[0], id[1], id[2], id[3], id[4], id[5]];
@@ -337,40 +525,100 @@ pub fn run(edge: bool, stop: &AtomicBool, report: &(dyn Fn(Status) + Sync)) -> R
     let latest = Arc::new(Mutex::new([0u8; ds::INPUT_REPORT_LEN]));
     let stats = Stats::default();
     match deck::Haptics::open() {
-        Ok(h) => *stats.motors.0.lock().unwrap() = Some(h),
+        Ok(h) => *lock(&stats.motors.0) = Some(h),
         Err(e) => warn!("no rumble: {e:#}"),
     }
 
+    let reader_dead = Arc::new(AtomicBool::new(false));
     {
-        let state = state.clone();
-        thread::spawn(move || reader_loop(state));
+        let (state, dead) = (state.clone(), reader_dead.clone());
+        thread::spawn(move || reader_loop(state, dead));
     }
 
+    // Each thread sets `stop` when it ends, so one failing (or panicking)
+    // brings the rest out instead of leaving them serving nothing. A panic
+    // in any of them carries on out of the scope, through the cleanup below.
     let result = thread::scope(|s| {
-        let (st, lt, stp, sts) = (state.clone(), latest.clone(), stop, &stats);
-        s.spawn(move || sender_loop(ep_in, st, lt, sts, stp));
-        s.spawn(|| output_loop(ep_out, &stats, stop));
-        s.spawn(|| status_loop(&stats, edge, stop, report));
-        let r = control_loop(&mut custom, &latest, mac, &stats, stop);
-        stop.store(true, Ordering::Relaxed);
+        let (st, lt, sts, run) = (state.clone(), latest.clone(), &stats, &*running);
+        s.spawn(move || {
+            let _end = ThreadEnd::new("sender", stop, run);
+            sender_loop(ep_in, st, lt, sts, stop)
+        });
+        s.spawn(move || {
+            let _end = ThreadEnd::new("output", stop, run);
+            output_loop(ep_out, sts, stop)
+        });
+        s.spawn(|| {
+            let _end = ThreadEnd::new("status", stop, run);
+            status_loop(&stats, edge, &reader_dead, stop, report)
+        });
+        let r = {
+            let _end = ThreadEnd::new("control", stop, run);
+            control_loop(&mut custom, &latest, mac, &stats, stop)
+        };
+        phase.store(1, Ordering::Relaxed);
         r
     });
+    let result = if reader_dead.load(Ordering::Relaxed) {
+        result.and(Err(anyhow::anyhow!("lost the Deck controller (reader crashed)")))
+    } else {
+        result
+    };
 
+    let t = Instant::now();
     info!("shutting down");
+    phase.store(2, Ordering::Relaxed);
     stats.motors.stop();
     drop(custom);
     if let Err(e) = reg.remove() {
         warn!("failed to remove gadget: {e}");
     }
-    if switched {
-        usb::restore_host_mode();
-    }
+    info!("gadget removed ({} ms)", t.elapsed().as_millis());
+    phase.store(3, Ordering::Relaxed);
     result
+    // `_port` drops here (host mode), then `_done`.
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panic in one thread must not leave the others serving forever, and
+    /// must still run the cleanup in `run`'s drops (here, `cleaned`).
+    #[test]
+    fn a_panicking_thread_stops_the_rest_and_cleans_up() {
+        let stop = AtomicBool::new(false);
+        let cleaned = AtomicBool::new(false);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _cleanup = SetOnDrop(&cleaned);
+            thread::scope(|s| {
+                s.spawn(|| {
+                    let _end = SetOnDrop(&stop);
+                    panic!("boom");
+                });
+                // Stands in for the control loop: runs until told to stop.
+                let _end = SetOnDrop(&stop);
+                while !stop.load(Ordering::Relaxed) {
+                    thread::sleep(TICK);
+                }
+            });
+        }));
+        assert!(outcome.is_err(), "the panic carries on out of the scope");
+        assert!(cleaned.load(Ordering::Relaxed), "cleanup ran while unwinding");
+    }
+
+    #[test]
+    fn locks_survive_a_panicking_holder() {
+        let m = Arc::new(Mutex::new(1));
+        let m2 = m.clone();
+        let _ = thread::spawn(move || {
+            let _g = m2.lock().unwrap();
+            panic!("poison it");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(*lock(&m), 1);
+    }
 
     /// The FunctionFS blob must contain: interface desc (class 3), then the
     /// 9-byte HID descriptor, then two interrupt endpoints, for every speed.

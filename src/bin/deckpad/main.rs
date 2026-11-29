@@ -168,12 +168,32 @@ struct App {
     gpu: Option<Gpu>,
     last: Instant,
     error: Option<String>,
+    /// When quitting began. The window is hidden at once; the process stays
+    /// until the controller has given the USB port back (or QUIT_WAIT).
+    quitting: Option<Instant>,
 }
 
 impl App {
     fn exit(&mut self, event_loop: &ActiveEventLoop) {
-        self.ui.service.stop_now();
-        event_loop.exit();
+        if self.quitting.is_none() {
+            self.quitting = Some(Instant::now());
+            self.ui.service.stop();
+            if let Some(w) = &self.window {
+                w.set_visible(false);
+            }
+        }
+        self.finish_quitting(event_loop);
+    }
+
+    /// Exits once the controller is gone, checking again every few ms.
+    fn finish_quitting(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(since) = self.quitting else { return };
+        if self.ui.service.idle() || since.elapsed() > service::QUIT_WAIT {
+            eprintln!("deckpad: quit after {} ms", since.elapsed().as_millis());
+            event_loop.exit();
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(10)));
+        }
     }
 }
 
@@ -281,7 +301,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.ui.quit {
+        if self.ui.quit || self.quitting.is_some() {
             return self.exit(event_loop);
         }
         let Some(w) = &self.window else { return };
@@ -374,6 +394,7 @@ fn main() {
         gpu: None,
         last: Instant::now(),
         error: None,
+        quitting: None,
     };
     let result = event_loop.run_app(&mut app);
     if let Some(e) = app.error {

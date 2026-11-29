@@ -69,6 +69,23 @@ pub fn main(args: &[String]) -> i32 {
         });
     }
 
+    // A panic still unwinds through deckpad::serve::run, whose cleanup puts
+    // the port back; this just tells the window why we stopped.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        let what = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".into());
+        let at = info.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default();
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", Message::Error(format!("deckpad serve crashed: {what}{at}")).to_line());
+        let _ = out.flush();
+    }));
+
     send(&Message::Hello(env!("CARGO_PKG_VERSION").into()), &stop);
     let report = |s| send(&Message::Status(s), &stop);
     match deckpad::serve::run(edge, &stop, &report) {

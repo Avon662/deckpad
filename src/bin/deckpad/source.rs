@@ -25,7 +25,7 @@ impl Source {
                 if let Ok(mut c) = deck::Controller::open() {
                     while let Ok(read) = c.read() {
                         if let Some(s) = read {
-                            *shared.lock().unwrap() = Some((s, Instant::now()));
+                            *deckpad::lock(&shared) = Some((s, Instant::now()));
                         }
                     }
                 }
@@ -40,7 +40,7 @@ impl Source {
     pub fn state(&self, t: f32) -> Option<DeckState> {
         match self {
             Source::Live(latest) => {
-                let latest = *latest.lock().unwrap();
+                let latest = *deckpad::lock(latest);
                 latest
                     .filter(|(_, at)| at.elapsed() < Duration::from_millis(500))
                     .map(|(s, _)| s)
