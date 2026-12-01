@@ -10,6 +10,11 @@
 </p>
 
 <p align="center">
+  <a href="https://avon662.github.io/deckpad/"><b>Website</b></a> ·
+  <a href="https://github.com/Avon662/deckpad/releases/latest"><b>Download</b></a>
+</p>
+
+<p align="center">
   <img src="docs/images/connected.png" width="720" alt="Deckpad's window: the Deck drawn to scale with every control live, connected as a DualSense Edge">
 </p>
 

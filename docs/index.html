@@ -3,12 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deckpad</title>
-<meta name="description" content="Turn your Steam Deck into a wired DualSense Edge for your PC. Sticks, triggers, gyro, trackpads, back buttons and rumble, over one USB-C cable.">
-<meta property="og:title" content="Deckpad">
+<title>Deckpad: Use Your Steam Deck as a DualSense Edge Controller for PC</title>
+<meta name="description" content="Use your Steam Deck as a wired DualSense Edge controller for your PC. Sticks, triggers, gyro, trackpads, back buttons and rumble over one USB-C cable. Free and open source.">
+<link rel="canonical" href="https://avon662.github.io/deckpad/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Deckpad">
+<meta property="og:url" content="https://avon662.github.io/deckpad/">
+<meta property="og:title" content="Deckpad: Your Steam Deck as a DualSense Edge controller for PC">
 <meta property="og:description" content="Turn your Steam Deck into a wired DualSense Edge for your PC.">
-<meta property="og:image" content="images/connected.png">
+<meta property="og:image" content="https://avon662.github.io/deckpad/images/connected.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="800">
+<meta property="og:image:alt" content="Deckpad's window, connected as a DualSense Edge, with every control on the Steam Deck shown live">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Deckpad: Your Steam Deck as a DualSense Edge controller for PC">
+<meta name="twitter:description" content="Use your Steam Deck as a wired DualSense Edge controller for your PC, over one USB-C cable.">
+<meta name="twitter:image" content="https://avon662.github.io/deckpad/images/connected.png">
 <meta name="google-site-verification" content="rupq8M2Gcxbjer5bCK1X-LBRaGAv-oWOvdremLXll9Q" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Deckpad",
+  "description": "Use your Steam Deck as a wired DualSense Edge controller for your PC. Sticks, triggers, gyro, trackpads, back buttons and rumble over one USB-C cable. Free and open source.",
+  "url": "https://avon662.github.io/deckpad/",
+  "image": "https://avon662.github.io/deckpad/images/connected.png",
+  "screenshot": "https://avon662.github.io/deckpad/images/connected.png",
+  "applicationCategory": "GameApplication",
+  "operatingSystem": "SteamOS",
+  "softwareVersion": "0.1.1",
+  "downloadUrl": "https://github.com/Avon662/deckpad/releases/latest",
+  "codeRepository": "https://github.com/Avon662/deckpad",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
 <link rel="icon" href="images/favicon.png">
 <style>
   @font-face {
@@ -157,6 +187,13 @@
   .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   .gallery figure { margin: 0; }
   .gallery img { border-radius: 10px; border: 1px solid var(--line); }
+  .faq { display: grid; gap: 12px; max-width: 820px; }
+  .faq details { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 22px; }
+  .faq summary { cursor: pointer; padding: 18px 0; font-weight: 700; font-size: 17px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; color: var(--blue); font-weight: 800; }
+  .faq details[open] summary::after { content: "\2212"; }
+  .faq details p { margin: 0 0 18px; color: var(--dim); font-size: 15.5px; }
   .gallery figcaption { color: var(--dim); font-size: 14.5px; margin-top: 8px; }
 
   footer { border-top: 1px solid var(--line); padding: 36px 0 60px; color: var(--dim); font-size: 14px; }
@@ -172,6 +209,7 @@
       <a href="#features">Features</a>
       <a href="#install">Install</a>
       <a href="#how">How it works</a>
+      <a href="#faq">FAQ</a>
       <a href="https://github.com/Avon662/deckpad">GitHub</a>
     </nav>
   </div>
@@ -278,6 +316,21 @@ deckpad --demo --windowed    <span class="c"># preview the window anywhere</span
         <figure><img src="images/waiting.png" alt="Waiting for the PC"><figcaption>Waiting for the PC</figcaption></figure>
         <figure><img src="images/stopped.png" alt="Stopped"><figcaption>Stopped: Start is one tap away</figcaption></figure>
         <figure><img src="images/poster.png" alt="Deckpad's Steam library poster" style="max-width:220px"><figcaption>Its own Steam library art</figcaption></figure>
+      </div>
+    </div>
+  </section>
+  <section id="faq">
+    <div class="wrap">
+      <h2>FAQ</h2>
+      <p class="sub">Using a Steam Deck as a PC controller, in short.</p>
+      <div class="faq">
+        <details><summary>Can I use my Steam Deck as a controller for my PC?</summary><p>Yes. With Deckpad running, plug the Deck into your PC with a USB-C cable and the PC sees a real DualSense Edge controller. Sticks, triggers, gyro, both trackpads, the four back buttons and rumble all work.</p></details>
+        <details><summary>What can I plug it into?</summary><p>Anything that works with a wired DualSense controller. That includes Windows and Linux PCs, Steam, and games that support PlayStation controllers. Deckpad sends standard DualSense over USB, so nothing special is needed on the other end.</p></details>
+        <details><summary>Do I need to install anything on my PC?</summary><p>No. Deckpad only runs on the Steam Deck. The PC sees an ordinary DualSense Edge, so it uses the drivers it already has.</p></details>
+        <details><summary>Does it work wirelessly?</summary><p>No. Deckpad works over a USB-C cable only. There is no Bluetooth or Wi-Fi mode.</p></details>
+        <details><summary>Which Steam Deck software does it need?</summary><p>Deckpad runs on SteamOS. You turn on USB device mode (DRD) in the Deck's BIOS once, then run the installer, which adds Deckpad to your Steam library.</p></details>
+        <details><summary>Does it change anything on my Deck for good?</summary><p>No. When you quit Deckpad, or if it crashes, the USB port goes straight back to normal. The only lasting change is the USB setting you turned on in the BIOS, and you can switch that back any time.</p></details>
+        <details><summary>Is Deckpad free?</summary><p>Yes. It is free and open source, licensed under Apache-2.0 or MIT, at your option.</p></details>
       </div>
     </div>
   </section>
