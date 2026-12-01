@@ -43,7 +43,7 @@ four back buttons and rumble.
 
 <p align="center">
   <img src="docs/images/plain.png" width="400" alt="Plain DualSense mode: the back buttons fade out">
-  <img src="docs/images/waiting.png" width="400" alt="Waiting for the PC">
+  <img src="docs/images/waiting.png" width="400" alt="Deckpad's window waiting for the PC to connect over USB-C">
 </p>
 
 ## Mapping
